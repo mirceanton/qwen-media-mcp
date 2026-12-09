@@ -1,0 +1,28 @@
+{
+  "request_id": "d47cafaa-06c2-9d9e-9f42-d460458654d3",
+  "output": {
+    "choices": [
+      {
+        "message": {
+          "content": [
+            {
+              "type": "image",
+              "image": "https://dashscope-463f.oss-accelerate.aliyuncs.com/1d/0e/20261209/b64e025c/d47cafaa-06c2-9d9e-9f42-d460458654d3_qwen_image3_serving_output_0.png?Expires=1796859242&OSSAccessKeyId=REDACTED&Signature=REDACTED"
+            }
+          ],
+          "role": "assistant"
+        },
+        "finish_reason": "stop"
+      }
+    ],
+    "rewrite_status": "success"
+  },
+  "usage": {
+    "output_height": 1024,
+    "output_width": 1024,
+    "input_image_count": 1,
+    "input_image_type": "qima_input_1k",
+    "output_image_count": 1,
+    "output_image_type": "qima_output_1k"
+  }
+}

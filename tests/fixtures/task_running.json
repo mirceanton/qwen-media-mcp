@@ -1,0 +1,10 @@
+{
+  "request_id": "9338bce2-b731-911b-8b8c-d95a1927b582",
+  "model": "happyhorse-1.1-t2v",
+  "output": {
+    "task_id": "df536577-2cc8-43ec-bae4-17d7690959db",
+    "task_status": "RUNNING",
+    "submit_time": "2026-12-09 07:34:05.063",
+    "scheduled_time": "2026-12-09 07:34:05.180"
+  }
+}

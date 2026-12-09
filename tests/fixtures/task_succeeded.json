@@ -1,0 +1,21 @@
+{
+  "request_id": "f94624e1-09df-9839-856a-58ac64d75cbf",
+  "model": "happyhorse-1.1-t2v",
+  "output": {
+    "task_id": "df536577-2cc8-43ec-bae4-17d7690959db",
+    "task_status": "SUCCEEDED",
+    "submit_time": "2026-12-09 07:34:05.063",
+    "scheduled_time": "2026-12-09 07:34:05.180",
+    "end_time": "2026-12-09 07:35:00.488",
+    "video_url": "https://dashscope-a717.oss-accelerate.aliyuncs.com/1d/80/20261209/9943c00a/79060485-metadata_df536577-2cc8-43ec-bae4-17d7690959db_output_watermark.mp4?Expires=1796859299&OSSAccessKeyId=REDACTED&Signature=REDACTED",
+    "orig_prompt": "a paper boat drifting on a calm pond"
+  },
+  "usage": {
+    "video_count": 1,
+    "duration": 3,
+    "SR": 480,
+    "output_video_duration": 3,
+    "input_video_duration": 0,
+    "ratio": "16:9"
+  }
+}
