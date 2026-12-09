@@ -15,6 +15,7 @@ from pydantic import Field
 
 from .config import Settings
 from .dashscope import DashScopeClient, DashScopeError, ImageResult, resolve_api_key
+from .preview import Previewer
 
 _SIZE_PATTERN = r"^\d{3,4}\*\d{3,4}$"
 _IMAGE_TOOL_ANNOTATIONS = ToolAnnotations(
@@ -109,7 +110,30 @@ def _build_result(result: ImageResult, expires_at: str | None) -> CallToolResult
     return CallToolResult(content=[TextContent(type="text", text=text)], structured_content=structured)
 
 
-def register_image_tools(server: MCPServer, settings: Settings, client: DashScopeClient) -> None:
+async def _attach_preview(
+    result: CallToolResult, url: str, preview: bool, previewer: Previewer | None
+) -> None:
+    """Attach a downscaled JPEG preview after the markdown text, or note its absence.
+
+    Only fetches when ``preview`` is true and a previewer exists. A None fetch
+    result appends " (Preview unavailable.)" to the markdown's last line; a
+    successful fetch appends the ImageContent after the TextContent.
+    """
+    if not preview or previewer is None:
+        return
+    img = await previewer.fetch(url)
+    if img is not None:
+        result.content.append(img)
+    else:
+        result.content[-1].text += " (Preview unavailable.)"
+
+
+def register_image_tools(
+    server: MCPServer,
+    settings: Settings,
+    client: DashScopeClient,
+    previewer: Previewer | None = None,
+) -> None:
     """Register the generate_image and edit_image tools on ``server``."""
     models_text = _allowed_models_text(settings)
 
@@ -148,6 +172,16 @@ def register_image_tools(server: MCPServer, settings: Settings, client: DashScop
             int | None,
             Field(description="Seed for reproducible generation.", ge=0, le=2147483647, default=None),
         ] = None,
+        preview: Annotated[
+            bool,
+            Field(
+                description=(
+                    "Attach a small downscaled JPEG preview so you can inspect the result. "
+                    "Set false to save context."
+                ),
+                default=True,
+            ),
+        ] = True,
     ) -> CallToolResult:
         """Generate an image and return its URL, model, dimensions, and expiry."""
         api_key = _resolve_api_key(settings, ctx)
@@ -158,7 +192,10 @@ def register_image_tools(server: MCPServer, settings: Settings, client: DashScop
             )
         except DashScopeError as err:
             raise ToolError(str(err)) from err
-        return _build_result(result, _parse_expiry(result.url))
+        url = result.url
+        result = _build_result(result, _parse_expiry(url))
+        await _attach_preview(result, url, preview, previewer)
+        return result
 
     @server.tool(
         name="edit_image",
@@ -194,6 +231,16 @@ def register_image_tools(server: MCPServer, settings: Settings, client: DashScop
             int | None,
             Field(description="Seed for reproducible generation.", ge=0, le=2147483647, default=None),
         ] = None,
+        preview: Annotated[
+            bool,
+            Field(
+                description=(
+                    "Attach a small downscaled JPEG preview so you can inspect the result. "
+                    "Set false to save context."
+                ),
+                default=True,
+            ),
+        ] = True,
     ) -> CallToolResult:
         """Edit an image and return its URL, model, dimensions, and expiry."""
         _validate_edit_image(image, settings)
@@ -211,4 +258,7 @@ def register_image_tools(server: MCPServer, settings: Settings, client: DashScop
             )
         except DashScopeError as err:
             raise ToolError(str(err)) from err
-        return _build_result(result, _parse_expiry(result.url))
+        url = result.url
+        result = _build_result(result, _parse_expiry(url))
+        await _attach_preview(result, url, preview, previewer)
+        return result

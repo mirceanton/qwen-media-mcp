@@ -14,6 +14,7 @@ from mcp_types import ToolAnnotations
 
 from .config import ALLOWED_RESOLUTIONS, Settings, load_settings
 from .dashscope import DashScopeClient
+from .preview import Previewer
 from .tools import register_image_tools
 
 logger = logging.getLogger(__name__)
@@ -30,7 +31,11 @@ INSTRUCTIONS = (
 _RESOLUTION_ORDER = {"480P": 0, "720P": 1, "1080P": 2}
 
 
-def create_server(settings: Settings, client: DashScopeClient | None = None) -> MCPServer:
+def create_server(
+    settings: Settings,
+    client: DashScopeClient | None = None,
+    previewer: Previewer | None = None,
+) -> MCPServer:
     """Build an MCPServer configured from ``settings`` and register its tools."""
     server = MCPServer(name="qwen-media", instructions=INSTRUCTIONS)
 
@@ -81,14 +86,23 @@ def create_server(settings: Settings, client: DashScopeClient | None = None) -> 
         """Return a JSON health check payload with HTTP status 200."""
         return starlette.responses.JSONResponse({"status": "ok"})
 
-    register_image_tools(server, settings, client if client is not None else DashScopeClient(settings))
+    register_image_tools(
+        server,
+        settings,
+        client if client is not None else DashScopeClient(settings),
+        previewer if previewer is not None else Previewer(settings),
+    )
 
     return server
 
 
-def create_app(settings: Settings, client: DashScopeClient | None = None) -> starlette.applications.Starlette:
+def create_app(
+    settings: Settings,
+    client: DashScopeClient | None = None,
+    previewer: Previewer | None = None,
+) -> starlette.applications.Starlette:
     """Return the Starlette ASGI app serving the streamable-HTTP MCP endpoint."""
-    server = create_server(settings, client)
+    server = create_server(settings, client, previewer)
     return server.streamable_http_app(
         streamable_http_path="/mcp",
         stateless_http=True,
