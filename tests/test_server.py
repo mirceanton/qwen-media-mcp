@@ -11,7 +11,13 @@ def test_create_server_registers_list_models() -> None:
     settings = load_settings({})
     server = create_server(settings)
     tools = server._tool_manager.list_tools()
-    assert [t.name for t in tools] == ["list_models", "generate_image", "edit_image"]
+    assert [t.name for t in tools] == [
+        "list_models",
+        "generate_image",
+        "edit_image",
+        "submit_video",
+        "get_video_status",
+    ]
 
     tool = server._tool_manager.get_tool("list_models")
     assert tool is not None

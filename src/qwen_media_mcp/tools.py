@@ -1,4 +1,4 @@
-"""Image tools (generate_image, edit_image) for the qwen-media MCP server."""
+"""Image and video tools for the qwen-media MCP server."""
 
 from __future__ import annotations
 
@@ -6,22 +6,34 @@ import base64
 import datetime
 import re
 import urllib.parse
-from typing import Annotated
+from typing import Annotated, Literal
 
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import Field
 
-from .config import Settings
-from .dashscope import DashScopeClient, DashScopeError, ImageResult, resolve_api_key
+from .config import ALLOWED_RESOLUTIONS, Settings
+from .dashscope import DashScopeClient, DashScopeError, ImageResult, VideoTask, resolve_api_key
 from .preview import Previewer
 
 _SIZE_PATTERN = r"^\d{3,4}\*\d{3,4}$"
+_TASK_ID_PATTERN = r"^[A-Za-z0-9-]{1,128}$"
 _IMAGE_TOOL_ANNOTATIONS = ToolAnnotations(
     read_only_hint=False,
     destructive_hint=False,
     idempotent_hint=False,
+    open_world_hint=True,
+)
+_VIDEO_SUBMIT_ANNOTATIONS = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=False,
+    idempotent_hint=False,
+    open_world_hint=True,
+)
+_VIDEO_STATUS_ANNOTATIONS = ToolAnnotations(
+    read_only_hint=True,
+    idempotent_hint=True,
     open_world_hint=True,
 )
 
@@ -30,6 +42,12 @@ def _allowed_models_text(settings: Settings) -> str:
     """Describe the configured image models, marking the default."""
     models = ", ".join(settings.image_models)
     return f"Allowed models: {models}. Default model: {settings.default_image_model}."
+
+
+def _video_models_text(settings: Settings) -> str:
+    """Describe the configured video models, marking the default."""
+    models = ", ".join(settings.video_models)
+    return f"Allowed video models: {models}. Default model: {settings.default_video_model}."
 
 
 def _resolve_api_key(settings: Settings, ctx: Context) -> str:
@@ -55,8 +73,74 @@ def _resolve_model(settings: Settings, model: str | None) -> str:
     return model
 
 
-def _validate_edit_image(image: str, settings: Settings) -> None:
-    """Validate the edit_image input; raise ToolError on anything unusable."""
+def _resolve_video_model(settings: Settings, model: str | None, first_frame: str | None) -> str:
+    """Resolve the video model; enforce the text-to-video / image-to-video rules.
+
+    ``first_frame`` switches the request to image-to-video: the model must then
+    be an ``-i2v`` model (auto-selected when None), and ``-t2v`` models are
+    rejected. Without ``first_frame`` the request is text-to-video: the model
+    defaults to ``settings.default_video_model`` and ``-i2v`` models are
+    rejected.
+    """
+    if model is not None and model not in settings.video_models:
+        raise ToolError(
+            f"model {model!r} is not allowed; allowed video models are {', '.join(settings.video_models)}."
+        )
+    if first_frame is not None:
+        if model is None:
+            candidates = [name for name in settings.video_models if name.endswith("-i2v")]
+            if not candidates:
+                raise ToolError(
+                    "No image-to-video model is configured; allowed video models are "
+                    f"{', '.join(settings.video_models)}."
+                )
+            return candidates[0]
+        if model.endswith("-t2v"):
+            raise ToolError(f"text-to-video model {model!r} cannot take first_frame.")
+        if not model.endswith("-i2v"):
+            raise ToolError(f"model {model!r} cannot take first_frame.")
+        return model
+    if model is None:
+        return settings.default_video_model
+    if model.endswith("-i2v"):
+        raise ToolError(f"image-to-video model {model!r} requires first_frame.")
+    return model
+
+
+def _resolve_video_resolution(settings: Settings, resolution: str | None) -> str:
+    """Resolve the video resolution; None means the configured maximum.
+
+    Raises ToolError when the requested resolution ranks above the configured
+    maximum. The schema already restricts the literal to the allowed
+    resolutions, so ``index`` comparisons are safe.
+    """
+    if resolution is None:
+        return settings.max_video_resolution
+    rank = ALLOWED_RESOLUTIONS.index(resolution)
+    max_rank = ALLOWED_RESOLUTIONS.index(settings.max_video_resolution)
+    if rank > max_rank:
+        raise ToolError(
+            f"resolution {resolution!r} exceeds the configured maximum {settings.max_video_resolution}."
+        )
+    return resolution
+
+
+def _resolve_video_duration(settings: Settings, duration: int) -> int:
+    """Validate the duration against the configured maximum, raising ToolError."""
+    if duration > settings.max_video_seconds:
+        raise ToolError(
+            f"duration {duration} seconds exceeds the configured "
+            f"maximum of {settings.max_video_seconds} seconds."
+        )
+    return duration
+
+
+def _validate_image_input(image: str, settings: Settings) -> None:
+    """Validate an image input; raise ToolError on anything unusable.
+
+    Accepts https:// URLs or data:image/(png|jpeg|jpg|webp);base64,<b64> data
+    URIs, checks the base64 decodes cleanly, and enforces the byte limit.
+    """
     if image.startswith("https://"):
         return
     if not re.match(r"data:image/(png|jpeg|jpg|webp);base64,", image):
@@ -86,6 +170,26 @@ def _parse_expiry(url: str) -> str | None:
     except (ValueError, OverflowError, TypeError):
         return None
     return None
+
+
+def _video_status_text(task: VideoTask, expires_at: str | None) -> str:
+    """Describe the task state by status; the query itself always succeeded."""
+    if task.status == "SUCCEEDED":
+        ready = f"Video ready: {task.video_url}"
+        if expires_at is not None:
+            expiry = f"Expires at {expires_at} (~24h). Download it if you need to keep it."
+        else:
+            expiry = "Expires after ~24h. Download it if you need to keep it."
+        return "\n".join([ready, expiry])
+    if task.status in ("PENDING", "RUNNING"):
+        return f"Still {task.status}. Check again in ~30s."
+    if task.status == "FAILED":
+        code = task.error_code or "no error code"
+        message = task.error_message or "no error message"
+        return f"Video generation failed: {code}: {message}"
+    if task.status == "CANCELED":
+        return "Video task was canceled."
+    return "Unknown task id, or the task expired (task ids are valid for 24h)."
 
 
 def _build_result(result: ImageResult, expires_at: str | None) -> CallToolResult:
@@ -243,7 +347,7 @@ def register_image_tools(
         ] = True,
     ) -> CallToolResult:
         """Edit an image and return its URL, model, dimensions, and expiry."""
-        _validate_edit_image(image, settings)
+        _validate_image_input(image, settings)
         api_key = _resolve_api_key(settings, ctx)
         resolved = _resolve_model(settings, model)
         try:
@@ -262,3 +366,122 @@ def register_image_tools(
         result = _build_result(result, _parse_expiry(url))
         await _attach_preview(result, url, preview, previewer)
         return result
+
+
+def register_video_tools(server: MCPServer, settings: Settings, client: DashScopeClient) -> None:
+    """Register the submit_video and get_video_status tools on ``server``."""
+    models_text = _video_models_text(settings)
+
+    @server.tool(
+        name="submit_video",
+        title="Submit a video generation task",
+        description=(
+            "Submit an asynchronous video generation task using an Alibaba "
+            "QwenCloud (DashScope) video model. This is async: it returns a "
+            "task_id, and you must poll get_video_status with that task_id to "
+            "get the result. Video generation costs significantly more credits "
+            "than images. " + models_text + " "
+            "Pass first_frame (an https:// URL or a base64 data URI) to do "
+            "image-to-video; omit it for text-to-video. Resolution and duration "
+            "are limited by the server config."
+        ),
+        annotations=_VIDEO_SUBMIT_ANNOTATIONS,
+        structured_output=True,
+    )
+    async def submit_video(
+        ctx: Context,
+        prompt: Annotated[
+            str, Field(description="Text prompt describing the video.", min_length=1, max_length=5000)
+        ],
+        model: Annotated[str | None, Field(description="Video model name.", default=None)] = None,
+        first_frame: Annotated[
+            str | None,
+            Field(
+                description=(
+                    "First frame image: an https:// URL or a base64 data URI. "
+                    "Presence switches the request to image-to-video."
+                ),
+                default=None,
+            ),
+        ] = None,
+        resolution: Annotated[
+            Literal["480P", "720P", "1080P"] | None,
+            Field(description="Video resolution.", default=None),
+        ] = None,
+        ratio: Annotated[
+            Literal["16:9", "9:16", "1:1", "4:3", "3:4"],
+            Field(description="Aspect ratio for text-to-video.", default="16:9"),
+        ] = "16:9",
+        duration: Annotated[int, Field(description="Video duration in seconds.", ge=3, le=15, default=5)] = 5,
+    ) -> CallToolResult:
+        """Submit a video task and return its task_id, status, and settings."""
+        if first_frame is not None:
+            _validate_image_input(first_frame, settings)
+        api_key = _resolve_api_key(settings, ctx)
+        resolved_model = _resolve_video_model(settings, model, first_frame)
+        resolved_resolution = _resolve_video_resolution(settings, resolution)
+        resolved_duration = _resolve_video_duration(settings, duration)
+        mode = "image-to-video" if first_frame is not None else "text-to-video"
+        sent_ratio = None if first_frame is not None else ratio
+        try:
+            task = await client.submit_video(
+                api_key,
+                model=resolved_model,
+                prompt=prompt,
+                resolution=resolved_resolution,
+                duration=resolved_duration,
+                ratio=sent_ratio,
+                first_frame=first_frame,
+            )
+        except DashScopeError as err:
+            raise ToolError(str(err)) from err
+        structured = {
+            "task_id": task.task_id,
+            "status": task.status,
+            "model": resolved_model,
+            "mode": mode,
+            "resolution": resolved_resolution,
+            "duration": resolved_duration,
+            "ratio": sent_ratio,
+        }
+        text = (
+            f"Video task {task.task_id} submitted ({task.status}). "
+            "Generation usually takes 1-3 minutes; call get_video_status with "
+            "this task_id in ~30-60s. Task ids are valid for 24h."
+        )
+        return CallToolResult(content=[TextContent(type="text", text=text)], structured_content=structured)
+
+    @server.tool(
+        name="get_video_status",
+        title="Get video task status",
+        description=(
+            "Query the status of an asynchronous video task by task_id. Use the "
+            "task_id returned by submit_video. Read-only and idempotent. The "
+            "task_id must match ^[A-Za-z0-9-]{1,128}$."
+        ),
+        annotations=_VIDEO_STATUS_ANNOTATIONS,
+        structured_output=True,
+    )
+    async def get_video_status(
+        ctx: Context,
+        task_id: Annotated[str, Field(description="Video task id.", pattern=_TASK_ID_PATTERN)],
+    ) -> CallToolResult:
+        """Query a video task and return its status, URL, and expiry."""
+        api_key = _resolve_api_key(settings, ctx)
+        try:
+            task = await client.get_task(api_key, task_id)
+        except DashScopeError as err:
+            raise ToolError(str(err)) from err
+        expires_at = _parse_expiry(task.video_url) if task.video_url else None
+        structured = {
+            "task_id": task.task_id,
+            "status": task.status,
+            "model": task.model,
+            "video_url": task.video_url,
+            "expires_at": expires_at,
+            "duration_seconds": task.duration_seconds,
+            "error_code": task.error_code,
+            "error_message": task.error_message,
+        }
+        text = _video_status_text(task, expires_at)
+        return CallToolResult(content=[TextContent(type="text", text=text)], structured_content=structured)
