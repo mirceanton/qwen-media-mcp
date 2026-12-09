@@ -9,3 +9,4 @@ build/
 .venv/
 uv.lock.bak
 test-output/
+.DS_Store
