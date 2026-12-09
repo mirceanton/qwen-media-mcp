@@ -13,18 +13,24 @@ from mcp.server.mcpserver import MCPServer
 from mcp_types import ToolAnnotations
 
 from .config import ALLOWED_RESOLUTIONS, Settings, load_settings
+from .dashscope import DashScopeClient
+from .tools import register_image_tools
 
 logger = logging.getLogger(__name__)
 
 INSTRUCTIONS = (
     "This server generates images and videos with Alibaba QwenCloud (DashScope) models. "
-    "Use list_models to discover the available image and video models and their limits."
+    "Use generate_image to create images from text prompts and edit_image to edit "
+    "existing images (https URLs or base64 data URIs). Use list_models to discover "
+    "the available image and video models and their limits. Generated images and "
+    "videos are returned as URLs that expire after ~24 hours, so download them if "
+    "you need to keep them."
 )
 
 _RESOLUTION_ORDER = {"480P": 0, "720P": 1, "1080P": 2}
 
 
-def create_server(settings: Settings) -> MCPServer:
+def create_server(settings: Settings, client: DashScopeClient | None = None) -> MCPServer:
     """Build an MCPServer configured from ``settings`` and register its tools."""
     server = MCPServer(name="qwen-media", instructions=INSTRUCTIONS)
 
@@ -75,12 +81,14 @@ def create_server(settings: Settings) -> MCPServer:
         """Return a JSON health check payload with HTTP status 200."""
         return starlette.responses.JSONResponse({"status": "ok"})
 
+    register_image_tools(server, settings, client if client is not None else DashScopeClient(settings))
+
     return server
 
 
-def create_app(settings: Settings) -> starlette.applications.Starlette:
+def create_app(settings: Settings, client: DashScopeClient | None = None) -> starlette.applications.Starlette:
     """Return the Starlette ASGI app serving the streamable-HTTP MCP endpoint."""
-    server = create_server(settings)
+    server = create_server(settings, client)
     return server.streamable_http_app(
         streamable_http_path="/mcp",
         stateless_http=True,
