@@ -54,20 +54,25 @@ docker run --rm --read-only --tmpfs /tmp -p 8080:8080 \
 
 Health check: `GET /healthz`. MCP endpoint: `POST /mcp`.
 
-OpenCode project configuration (`opencode.json`):
+OpenCode (v2) project configuration (`opencode.json`). The server has no auth of its own, so OAuth is disabled; image generation can take ~30s, so the execution timeout is raised:
 
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
   "mcp": {
-    "qwen-media": {
-      "type": "remote",
-      "url": "http://localhost:8080/mcp",
-      "enabled": true
+    "servers": {
+      "qwen-media": {
+        "type": "remote",
+        "url": "http://localhost:8080/mcp",
+        "oauth": false,
+        "timeout": { "execution": 300000 }
+      }
     }
   }
 }
 ```
+
+This repo's own `opencode.json` points at port `18780` (the port used for local testing).
 
 ## Development
 

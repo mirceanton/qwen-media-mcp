@@ -8,3 +8,4 @@ build/
 # uv / venv
 .venv/
 uv.lock.bak
+test-output/
