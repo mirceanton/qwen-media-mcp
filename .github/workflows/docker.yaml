@@ -42,6 +42,15 @@ jobs:
             type=semver,pattern={{major}}
             type=ref,event=pr
             type=raw,value=latest,enable=${{ github.event_name == 'push' }}
+      - name: Build smoke-test image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: qwen-media-mcp:smoke-test
+          cache-from: type=gha
+      - name: Check runtime imports
+        run: docker run --rm --entrypoint python qwen-media-mcp:smoke-test -c "import qwen_media_mcp.server"
       - name: Build and push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
