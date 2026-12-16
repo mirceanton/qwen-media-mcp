@@ -1,7 +1,8 @@
 """HTTP client for Alibaba QwenCloud (DashScope) image and video generation.
 
-Wraps the image generation/edit endpoint, the async video synthesis endpoint
-and the task query endpoint. API keys never appear in exceptions, logs or reprs.
+Wraps the image generation/edit endpoint (which also serves vision-language
+image analysis), the async video synthesis endpoint and the task query
+endpoint. API keys never appear in exceptions, logs or reprs.
 """
 
 from __future__ import annotations
@@ -108,6 +109,15 @@ class VideoTask:
     request_id: str | None
 
 
+@dataclass(frozen=True)
+class VisionResult:
+    """Result of a vision-language image analysis call."""
+
+    text: str
+    model: str
+    request_id: str | None
+
+
 class DashScopeClient:
     """Async HTTP client for DashScope image and video generation."""
 
@@ -163,6 +173,26 @@ class DashScopeClient:
         body["parameters"] = self._image_parameters(size, negative_prompt, seed)
         response = await self._call("POST", GENERATION_PATH, body, api_key, model=model)
         return self._parse_image(response, model)
+
+    async def analyze_image(
+        self,
+        api_key: str,
+        *,
+        model: str,
+        image: str,
+        prompt: str,
+    ) -> VisionResult:
+        """Analyze an image (https URL or data URI) with a vision-language model.
+
+        Sends the image and prompt to the multimodal-generation endpoint and
+        returns the model's text analysis. No image is generated.
+        """
+        body = {
+            "model": model,
+            "input": {"messages": [{"role": "user", "content": [{"image": image}, {"text": prompt}]}]},
+        }
+        response = await self._call("POST", GENERATION_PATH, body, api_key, model=model)
+        return self._parse_text(response, model)
 
     async def submit_video(
         self,
@@ -375,6 +405,87 @@ class DashScopeClient:
             model=model,
             width=width if isinstance(width, int) else None,
             height=height if isinstance(height, int) else None,
+            request_id=request_id if isinstance(request_id, str) else None,
+        )
+
+    @staticmethod
+    def _parse_text(response: httpx.Response, model: str) -> VisionResult:
+        """Parse a 200 vision-language response; raise MalformedResponse without text.
+
+        Defensive at every level: wraps ``response.json()`` so a non-JSON 2xx
+        body cannot leak a raw ``JSONDecodeError``, and checks ``isinstance``
+        for ``dict``/``list`` at each nesting level. Message content is a list
+        of ``{"text": ...}`` parts for vision models (a plain string is also
+        accepted); reasoning_content is ignored and only text is returned.
+        """
+        try:
+            payload = response.json()
+        except ValueError:
+            raise DashScopeError(
+                response.text.strip() or "empty body",
+                status_code=response.status_code,
+                code="MalformedResponse",
+            ) from None
+        if not isinstance(payload, dict):
+            raise DashScopeError(
+                "Response body is not a JSON object.",
+                status_code=response.status_code,
+                code="MalformedResponse",
+            )
+        request_id = payload.get("request_id")
+        output = payload.get("output")
+        if not isinstance(output, dict):
+            raise DashScopeError(
+                "Response has no output object.",
+                status_code=response.status_code,
+                code="MalformedResponse",
+                request_id=request_id if isinstance(request_id, str) else None,
+            )
+        choices = output.get("choices")
+        if not isinstance(choices, list) or not choices:
+            raise DashScopeError(
+                "Response has no output choices.",
+                status_code=response.status_code,
+                code="MalformedResponse",
+                request_id=request_id if isinstance(request_id, str) else None,
+            )
+        first_choice = choices[0]
+        if not isinstance(first_choice, dict):
+            raise DashScopeError(
+                "First choice is not a JSON object.",
+                status_code=response.status_code,
+                code="MalformedResponse",
+                request_id=request_id if isinstance(request_id, str) else None,
+            )
+        message = first_choice.get("message")
+        if not isinstance(message, dict):
+            raise DashScopeError(
+                "Choice has no message object.",
+                status_code=response.status_code,
+                code="MalformedResponse",
+                request_id=request_id if isinstance(request_id, str) else None,
+            )
+        content = message.get("content")
+        parts: list[str] = []
+        if isinstance(content, str):
+            parts.append(content)
+        elif isinstance(content, list):
+            for item in content:
+                if isinstance(item, dict):
+                    candidate = item.get("text")
+                    if isinstance(candidate, str) and candidate:
+                        parts.append(candidate)
+        text = "\n".join(parts).strip()
+        if not text:
+            raise DashScopeError(
+                "Response contains no text content.",
+                status_code=response.status_code,
+                code="MalformedResponse",
+                request_id=request_id if isinstance(request_id, str) else None,
+            )
+        return VisionResult(
+            text=text,
+            model=model,
             request_id=request_id if isinstance(request_id, str) else None,
         )
 

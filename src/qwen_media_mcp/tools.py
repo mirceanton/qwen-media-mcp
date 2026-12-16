@@ -1,4 +1,4 @@
-"""Image and video tools for the qwen-media MCP server."""
+"""Image, video, and vision tools for the qwen-media MCP server."""
 
 from __future__ import annotations
 
@@ -36,6 +36,11 @@ _VIDEO_STATUS_ANNOTATIONS = ToolAnnotations(
     idempotent_hint=True,
     open_world_hint=True,
 )
+_VISION_TOOL_ANNOTATIONS = ToolAnnotations(
+    read_only_hint=True,
+    idempotent_hint=True,
+    open_world_hint=True,
+)
 
 
 def _allowed_models_text(settings: Settings) -> str:
@@ -48,6 +53,12 @@ def _video_models_text(settings: Settings) -> str:
     """Describe the configured video models, marking the default."""
     models = ", ".join(settings.video_models)
     return f"Allowed video models: {models}. Default model: {settings.default_video_model}."
+
+
+def _vision_models_text(settings: Settings) -> str:
+    """Describe the configured vision models, marking the default."""
+    models = ", ".join(settings.vision_models)
+    return f"Allowed vision models: {models}. Default model: {settings.default_vision_model}."
 
 
 def _resolve_api_key(settings: Settings, ctx: Context) -> str:
@@ -104,6 +115,17 @@ def _resolve_video_model(settings: Settings, model: str | None, first_frame: str
         return settings.default_video_model
     if model.endswith("-i2v"):
         raise ToolError(f"image-to-video model {model!r} requires first_frame.")
+    return model
+
+
+def _resolve_vision_model(settings: Settings, model: str | None) -> str:
+    """Resolve the requested vision model; None means the configured default."""
+    if model is None:
+        return settings.default_vision_model
+    if model not in settings.vision_models:
+        raise ToolError(
+            f"model {model!r} is not allowed; allowed vision models are {', '.join(settings.vision_models)}."
+        )
     return model
 
 
@@ -484,4 +506,59 @@ def register_video_tools(server: MCPServer, settings: Settings, client: DashScop
             "error_message": task.error_message,
         }
         text = _video_status_text(task, expires_at)
+        return CallToolResult(content=[TextContent(type="text", text=text)], structured_content=structured)
+
+
+def register_vision_tools(server: MCPServer, settings: Settings, client: DashScopeClient) -> None:
+    """Register the inspect_image tool on ``server``."""
+    models_text = _vision_models_text(settings)
+
+    @server.tool(
+        name="inspect_image",
+        title="Inspect an image with a vision model",
+        description=(
+            "Analyze an existing image with an Alibaba QwenCloud (DashScope) "
+            "vision-language model and return a text analysis. The image must be "
+            "an https:// URL or a data:image/(png|jpeg|jpg|webp);base64,<b64> data "
+            "URI; the https URLs returned by previous generate_image and edit_image "
+            "results are valid inputs. Use it to review or critique an image (for "
+            "example a rendered screenshot: check details, defects, orientation, or "
+            "answer questions about the content). Read-only: it returns text only "
+            "and never generates or modifies images. " + models_text
+        ),
+        annotations=_VISION_TOOL_ANNOTATIONS,
+        structured_output=True,
+    )
+    async def inspect_image(
+        ctx: Context,
+        image: Annotated[
+            str, Field(description="Image to inspect: an https:// URL or a base64 data URI.", min_length=1)
+        ],
+        prompt: Annotated[
+            str,
+            Field(
+                description=(
+                    "Question or analysis instruction for the vision model, e.g. "
+                    "'Check whether all fillets are present and the engraving is mirrored.'"
+                ),
+                min_length=1,
+                max_length=4000,
+            ),
+        ],
+        model: Annotated[str | None, Field(description="Vision model name.", default=None)] = None,
+    ) -> CallToolResult:
+        """Analyze an image and return the vision model's text analysis."""
+        _validate_image_input(image, settings)
+        api_key = _resolve_api_key(settings, ctx)
+        resolved = _resolve_vision_model(settings, model)
+        try:
+            result = await client.analyze_image(api_key, model=resolved, image=image, prompt=prompt)
+        except DashScopeError as err:
+            raise ToolError(str(err)) from err
+        structured = {
+            "analysis": result.text,
+            "model": result.model,
+            "request_id": result.request_id,
+        }
+        text = "\n".join([f"Model: {result.model}", "", result.text])
         return CallToolResult(content=[TextContent(type="text", text=text)], structured_content=structured)

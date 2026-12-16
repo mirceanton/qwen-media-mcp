@@ -17,12 +17,13 @@ def test_create_server_registers_list_models() -> None:
         "edit_image",
         "submit_video",
         "get_video_status",
+        "inspect_image",
     ]
 
     tool = server._tool_manager.get_tool("list_models")
     assert tool is not None
     assert tool.annotations == ToolAnnotations(read_only_hint=True)
-    assert tool.description.startswith("List the image and video models")
+    assert tool.description.startswith("List the image, video, and vision models")
 
 
 async def test_call_tool_returns_expected_structure() -> None:
@@ -44,6 +45,8 @@ async def test_call_tool_returns_expected_structure() -> None:
     assert structured["video"]["max_resolution"] == "720P"
     assert structured["video"]["resolutions"] == ["480P", "720P"]
     assert structured["video"]["ratios"] == ["16:9", "9:16", "1:1", "4:3", "3:4"]
+    assert structured["vision"]["models"] == ["qwen3.7-plus", "qwen3.8-flash", "qwen3.8-max", "qwen4-max"]
+    assert structured["vision"]["default"] == "qwen3.8-flash"
 
 
 async def test_list_models_function_direct() -> None:

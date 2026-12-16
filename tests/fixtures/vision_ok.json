@@ -1,0 +1,37 @@
+{
+  "request_id": "3f51fad8-b828-9933-9269-4dfc568bfb6b",
+  "output": {
+    "choices": [
+      {
+        "finish_reason": "stop",
+        "message": {
+          "role": "assistant",
+          "content": [
+            {
+              "text": "A smiling woman sits on a sandy beach, giving a high-five to her dog."
+            }
+          ],
+          "reasoning_content": "The user wants a single short sentence describing the image. I need to capture the core elements: a woman and a dog on a beach, interacting. The dog appears to be giving a \"high five\" or paw to the woman. The setting is sandy with the ocean and sunlight in the background. I'll keep it concise and accurate."
+        },
+        "index": 0
+      }
+    ]
+  },
+  "usage": {
+    "input_tokens": 2573,
+    "output_tokens": 89,
+    "total_tokens": 2662,
+    "input_tokens_details": {
+      "text_tokens": 70,
+      "image_tokens": 2503
+    },
+    "output_tokens_details": {
+      "text_tokens": 20,
+      "reasoning_tokens": 68
+    },
+    "image_tokens": 2503,
+    "prompt_tokens_details": {
+      "cached_tokens": 2560
+    }
+  }
+}

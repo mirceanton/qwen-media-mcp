@@ -14,6 +14,8 @@ from qwen_media_mcp.config import (
     DEFAULT_REQUEST_TIMEOUT,
     DEFAULT_VIDEO_MODEL,
     DEFAULT_VIDEO_MODELS,
+    DEFAULT_VISION_MODEL,
+    DEFAULT_VISION_MODELS,
     load_settings,
     parse_models,
 )
@@ -27,6 +29,8 @@ def test_defaults() -> None:
     assert settings.default_image_model == DEFAULT_IMAGE_MODEL
     assert settings.video_models == DEFAULT_VIDEO_MODELS
     assert settings.default_video_model == DEFAULT_VIDEO_MODEL
+    assert settings.vision_models == DEFAULT_VISION_MODELS
+    assert settings.default_vision_model == DEFAULT_VISION_MODEL
     assert settings.max_video_seconds == DEFAULT_MAX_VIDEO_SECONDS
     assert settings.max_video_resolution == DEFAULT_MAX_VIDEO_RESOLUTION
     assert settings.max_inline_image_bytes == 8 * 1024 * 1024
@@ -44,6 +48,8 @@ def test_env_overrides() -> None:
         "DEFAULT_IMAGE_MODEL": "wan2.7-image",
         "VIDEO_MODELS": "happyhorse-1.1-i2v,happyhorse-1.1-t2v",
         "DEFAULT_VIDEO_MODEL": "happyhorse-1.1-i2v",
+        "VISION_MODELS": "qwen3.8-max,qwen3.7-plus",
+        "DEFAULT_VISION_MODEL": "qwen3.7-plus",
         "MAX_VIDEO_SECONDS": "20",
         "MAX_VIDEO_RESOLUTION": "1080P",
         "MAX_INLINE_IMAGE_BYTES": "1024",
@@ -59,6 +65,8 @@ def test_env_overrides() -> None:
     assert settings.default_image_model == "wan2.7-image"
     assert settings.video_models == ("happyhorse-1.1-i2v", "happyhorse-1.1-t2v")
     assert settings.default_video_model == "happyhorse-1.1-i2v"
+    assert settings.vision_models == ("qwen3.8-max", "qwen3.7-plus")
+    assert settings.default_vision_model == "qwen3.7-plus"
     assert settings.max_video_seconds == 20
     assert settings.max_video_resolution == "1080P"
     assert settings.max_inline_image_bytes == 1024
@@ -91,6 +99,11 @@ def test_invalid_default_video_model_raises() -> None:
         load_settings({"DEFAULT_VIDEO_MODEL": "grok-video"})
 
 
+def test_invalid_default_vision_model_raises() -> None:
+    with pytest.raises(ValueError, match="DEFAULT_VISION_MODEL"):
+        load_settings({"DEFAULT_VISION_MODEL": "grok-vision"})
+
+
 def test_valid_resolutions() -> None:
     for resolution in ALLOWED_RESOLUTIONS:
         settings = load_settings({"MAX_VIDEO_RESOLUTION": resolution})
@@ -117,6 +130,7 @@ def test_default_models_are_configured_list_members() -> None:
     settings = load_settings({})
     assert settings.default_image_model in settings.image_models
     assert settings.default_video_model in settings.video_models
+    assert settings.default_vision_model in settings.vision_models
 
 
 def test_configurable_allowlist_accepts_custom_model() -> None:
@@ -130,12 +144,18 @@ def test_configurable_allowlist_accepts_custom_model() -> None:
     assert settings.video_models == ("bar",)
     assert settings.default_video_model == "bar"
 
+    settings = load_settings({"VISION_MODELS": "baz", "DEFAULT_VISION_MODEL": "baz"})
+    assert settings.vision_models == ("baz",)
+    assert settings.default_vision_model == "baz"
+
 
 def test_empty_model_list_raises() -> None:
     with pytest.raises(ValueError, match="IMAGE_MODELS"):
         load_settings({"IMAGE_MODELS": " , "})
     with pytest.raises(ValueError, match="VIDEO_MODELS"):
         load_settings({"VIDEO_MODELS": " , "})
+    with pytest.raises(ValueError, match="VISION_MODELS"):
+        load_settings({"VISION_MODELS": " , "})
 
 
 def test_non_numeric_int_raises_helpful_error() -> None:
