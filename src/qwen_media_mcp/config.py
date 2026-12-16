@@ -14,8 +14,12 @@ ALLOWED_RESOLUTIONS: tuple[str, ...] = ("480P", "720P", "1080P")
 DEFAULT_BASE_URL = "https://token-plan.ap-southeast-1.maas.aliyuncs.com"
 DEFAULT_IMAGE_MODELS: tuple[str, ...] = ("qwen-image-3.0-pro", "wan2.7-image", "wan2.7-image-pro")
 DEFAULT_VIDEO_MODELS: tuple[str, ...] = ("happyhorse-1.1-t2v", "happyhorse-1.1-i2v")
+# The Token Plan endpoint has no dedicated qwen-vl models; visual understanding is
+# provided by these vision-capable chat models on the multimodal-generation endpoint.
+DEFAULT_VISION_MODELS: tuple[str, ...] = ("qwen3.7-plus", "qwen3.8-flash", "qwen3.8-max", "qwen4-max")
 DEFAULT_IMAGE_MODEL = "qwen-image-3.0-pro"
 DEFAULT_VIDEO_MODEL = "happyhorse-1.1-t2v"
+DEFAULT_VISION_MODEL = "qwen3.8-flash"
 DEFAULT_MAX_VIDEO_SECONDS = 10
 DEFAULT_MAX_VIDEO_RESOLUTION = "720P"
 DEFAULT_MAX_INLINE_IMAGE_BYTES = 8 * 1024 * 1024
@@ -39,6 +43,8 @@ class Settings:
     default_image_model: str
     video_models: tuple[str, ...]
     default_video_model: str
+    vision_models: tuple[str, ...]
+    default_vision_model: str
     max_video_seconds: int
     max_video_resolution: str
     max_inline_image_bytes: int
@@ -113,6 +119,16 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
             f"VIDEO_MODELS list {video_models}."
         )
 
+    vision_models = parse_models(env.get("VISION_MODELS", ",".join(DEFAULT_VISION_MODELS)))
+    if not vision_models:
+        raise ValueError(f"VISION_MODELS must contain at least one model, got {env.get('VISION_MODELS')!r}.")
+    default_vision_model = env.get("DEFAULT_VISION_MODEL", DEFAULT_VISION_MODEL)
+    if default_vision_model not in vision_models:
+        raise ValueError(
+            f"DEFAULT_VISION_MODEL={default_vision_model!r} must be a member of the configured "
+            f"VISION_MODELS list {vision_models}."
+        )
+
     max_video_seconds = _int(env, "MAX_VIDEO_SECONDS", DEFAULT_MAX_VIDEO_SECONDS)
     if max_video_seconds <= 0:
         raise ValueError(f"MAX_VIDEO_SECONDS must be a positive integer, got {max_video_seconds}.")
@@ -147,6 +163,8 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         default_image_model=default_image_model,
         video_models=video_models,
         default_video_model=default_video_model,
+        vision_models=vision_models,
+        default_vision_model=default_vision_model,
         max_video_seconds=max_video_seconds,
         max_video_resolution=max_video_resolution,
         max_inline_image_bytes=max_inline_image_bytes,

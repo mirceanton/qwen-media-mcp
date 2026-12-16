@@ -18,6 +18,7 @@ from qwen_media_mcp.dashscope import (
     ImageResult,
     MissingApiKeyError,
     VideoTask,
+    VisionResult,
     resolve_api_key,
 )
 
@@ -35,6 +36,8 @@ def make_settings(api_key: str | None = API_KEY) -> Settings:
         default_image_model="test-image-model",
         video_models=("test-video-model",),
         default_video_model="test-video-model",
+        vision_models=("test-vision-model",),
+        default_vision_model="test-vision-model",
         max_video_seconds=10,
         max_video_resolution="720P",
         max_inline_image_bytes=8 * 1024 * 1024,
@@ -114,6 +117,97 @@ async def test_edit_image_request():
         ]
         assert route.calls[0].request.headers["Authorization"] == f"Bearer {API_KEY}"
         assert result.url == fixture["output"]["choices"][0]["message"]["content"][0]["image"]
+
+
+async def test_analyze_image_request():
+    """Image analysis sends image first, then prompt text, and parses the reply."""
+    fixture = load_fixture("vision_ok.json")
+    with respx.mock(base_url=BASE_URL) as mock:
+        route = mock.post(GENERATION_URL)
+        route.return_value = httpx.Response(200, json=fixture)
+        client = make_client()
+        result = await client.analyze_image(
+            API_KEY,
+            model="test-vision-model",
+            image="https://example.com/img.png",
+            prompt="Describe defects.",
+        )
+        request = route.calls[0].request
+        assert request.headers["Authorization"] == f"Bearer {API_KEY}"
+        assert "X-DashScope-Async" not in request.headers
+        assert json.loads(request.content) == {
+            "model": "test-vision-model",
+            "input": {
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"image": "https://example.com/img.png"},
+                            {"text": "Describe defects."},
+                        ],
+                    }
+                ]
+            },
+        }
+        assert isinstance(result, VisionResult)
+        expected = fixture["output"]["choices"][0]["message"]["content"][0]["text"]
+        assert result.text == expected
+        assert result.model == "test-vision-model"
+        assert result.request_id == "3f51fad8-b828-9933-9269-4dfc568bfb6b"
+
+
+async def test_analyze_image_string_content():
+    """A plain-string message content is also accepted."""
+    payload = {
+        "request_id": "vision-str-0000",
+        "output": {"choices": [{"message": {"role": "assistant", "content": "plain string"}}]},
+    }
+    with respx.mock(base_url=BASE_URL) as mock:
+        route = mock.post(GENERATION_URL)
+        route.return_value = httpx.Response(200, json=payload)
+        client = make_client()
+        result = await client.analyze_image(
+            API_KEY, model="test-vision-model", image="https://example.com/img.png", prompt="p"
+        )
+        assert result.text == "plain string"
+        assert result.request_id == "vision-str-0000"
+
+
+async def test_analyze_image_malformed_no_text():
+    """A 200 whose message content carries no text raises MalformedResponse."""
+    payload = {
+        "request_id": "vision-malformed-0000",
+        "output": {"choices": [{"message": {"role": "assistant", "content": [{"image": "x"}]}}]},
+    }
+    with respx.mock(base_url=BASE_URL) as mock:
+        route = mock.post(GENERATION_URL)
+        route.return_value = httpx.Response(200, json=payload)
+        client = make_client()
+        with pytest.raises(DashScopeError) as raised:
+            await client.analyze_image(
+                API_KEY, model="test-vision-model", image="https://example.com/img.png", prompt="p"
+            )
+        err = raised.value
+        assert err.code == "MalformedResponse"
+        assert err.status_code == 200
+        assert err.request_id == "vision-malformed-0000"
+
+
+async def test_analyze_image_error_maps_and_hides_key():
+    """A 404 on analyze_image maps to DashScopeError without leaking the key."""
+    fixture = load_fixture("error_model_not_found.json")
+    with respx.mock(base_url=BASE_URL) as mock:
+        route = mock.post(GENERATION_URL)
+        route.return_value = httpx.Response(404, json=fixture)
+        client = make_client()
+        with pytest.raises(DashScopeError) as raised:
+            await client.analyze_image(
+                API_KEY, model="nonexistent-model", image="https://example.com/img.png", prompt="p"
+            )
+        err = raised.value
+        assert err.status_code == 404
+        assert err.code == "InvalidParameter"
+        assert API_KEY not in str(err)
 
 
 async def test_submit_video_text_to_video():
