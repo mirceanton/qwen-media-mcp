@@ -8,7 +8,7 @@ dependencies = [
     "mcp==2.3.0",
     "httpx>=0.29,<0.30",
     "pillow>=13,<14",
-    "uvicorn>=0.57,<0.58",
+    "uvicorn>=0.58,<0.59",
 ]
 
 [dependency-groups]
